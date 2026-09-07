@@ -1,0 +1,135 @@
+---
+title: "CW_01"
+format: pdf
+editor: visual
+---
+
+### **Resumo**
+
+Nesse trabalho o objetivo foi analisar a relação da velocidade Radial e distância das galáxias o conjunto de dados foram publicados por Huble(1929) e utilizando esses dados fizemos uma regressão linear e notamos que a medida que aumentamos a distâncias as galáxias se afastam .
+
+**Palavras-chaves**: Regressão Linear,Velocidade Radial e Distância .
+
+## AED
+
+```{r}
+#| message: false
+#| warning: false
+library(readxl)
+library(dplyr)
+dados <- read_excel("C:/Users/Acer/Downloads/1929_Hubble.xlsx")
+df<- dados|>
+  filter(distance_estimation=="Star-based / Luminosity" )
+unique(dados$distance_estimation)
+
+
+df <- df[,-4]
+df <- df[,-5]
+df <- df[,-5]
+df$r_Mpc <- as.numeric(df$r_Mpc)
+df$v_km_s <- as.numeric(df$v_km_s)
+```
+
+### Avaliação de valores ausentes 
+
+```{r}
+colSums(is.na(df[, c("r_Mpc", "v_km_s")]))
+```
+
+### EDA univariada
+
+```{r}
+summary(df$v_km_s)
+cat("Desvio Padrão :", sd(df$v_km_s),"\nVariância: ",var(df$v_km_s))
+```
+
+Na análise exploratória da variável velocidade notamos que existia uma assimetria dos dados e as evidências disso foram que a média e a mediana eram valoram diferentes e distantes entre si , e variância dos dados era um valor alto .
+
+```{r}
+#| echo: false
+boxplot(df$v_km_s,  
+        main = "Distribuição de velocidade radial da galáxia (em km/s)",
+        ylab = "v_km_s",
+        col = "gray90")
+points(x = 1, y = mean(df$v_km_s, na.rm = TRUE), 
+       col = "red", 
+       pch = 19,      
+       cex = 1.2)
+
+legend("topright", 
+       legend = "Média", 
+       col = "red", 
+       pch = 19, 
+       bty = "n")
+```
+
+```{r}
+
+hist(df$v_km_s, 
+     prob = TRUE,             
+     col = "gray90", 
+     main = "Histograma e Curva de Densidade",
+     xlab = "velocidade radial")
+
+lines(density(df$v_km_s, na.rm = TRUE), 
+      col = "red", 
+      lwd = 2)
+```
+
+Quando análisamos o variável distância nós tivemos um comportamento melhor dessa variável pois os valores da média e mediana eram muito próximos , a variância dos dados era pequena .
+
+```{r}
+summary(df$r_Mpc)
+cat("Desvio Padrão :", sd(df$r_Mpc),"\nVariância :",var(df$r_Mpc))
+```
+
+```{r}
+#| echo: false
+boxplot(df$r_Mpc, 
+        main = "Distribuição de distância (em megaparsecs, Mpc).",
+        ylab = "r_Mpc",
+        col = "gray90")
+points(x = 1, y = mean(df$r_Mpc, na.rm = TRUE), 
+       col = "blue", 
+       pch = 19,      
+       cex = 1.2)
+
+legend("topright", 
+       legend = "Média", 
+       col = "blue", 
+       pch = 19, 
+       bty = "n")
+```
+
+```{r}
+hist(df$r_Mpc, 
+     prob = TRUE,             
+     col = "gray90", 
+     xlab = "distância")
+
+lines(density(df$r_Mpc, na.rm = TRUE), 
+      col = "blue", 
+      lwd = 2)
+```
+
+Ao calcularmos a relação entre as duas variáveis utilizando a covariância e a correlação notamos que as elas tem uma relação positiva , ou seja , a variáveis tendem a subir numa mesma direção e são fortemente correlacionadas .
+
+```{r}
+cat("Covariância ",cov(x=df$v_km_s,y=df$r_Mpc),
+    "\nCorrelÇão :",cor(x=df$v_km_s,y=df$r_Mpc,method = "spearman"))
+```
+
+## Regressão Linear 
+
+```{r}
+modelo <- lm(v_km_s ~ r_Mpc, data = df)
+modelo
+summary(modelo)
+```
+
+O modelo estima que a velocidade do radial será de -40.78 km/s quando não existe distância percorrida . Sabemos também que o coeficiente angular 454.16 é a taxa variação da velocidade pela variação da distância o que dá justamente o fenomeno é a relação Hubble .
+
+```{r}
+par(mfrow = c(2,2))
+plot(modelo)
+```
