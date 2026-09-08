@@ -30,7 +30,7 @@ df$r_Mpc <- as.numeric(df$r_Mpc)
 df$v_km_s <- as.numeric(df$v_km_s)
 ```
 
-### Avaliação de valores ausentes 
+### Avaliação de valores ausentes
 
 ```{r}
 colSums(is.na(df[, c("r_Mpc", "v_km_s")]))
@@ -119,7 +119,7 @@ cat("Covariância ",cov(x=df$v_km_s,y=df$r_Mpc),
     "\nCorrelÇão :",cor(x=df$v_km_s,y=df$r_Mpc,method = "spearman"))
 ```
 
-## Regressão Linear 
+## Regressão Linear
 
 ```{r}
 modelo <- lm(v_km_s ~ r_Mpc, data = df)
