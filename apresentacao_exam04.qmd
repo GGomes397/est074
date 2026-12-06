@@ -1,0 +1,430 @@
+---
+title: "Modelagem de Regressão Linear para o Alcance Relativo de Videoclipes de Tokusatsu"
+subtitle: "EST074 — Análise de Regressão (Exam 04) | UFJF"
+author: "Geisielen Gomes & Douglas Oliveira"
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt-BR
+bibliography: referencias.bib
+csl: associacao-brasileira-de-normas-tecnicas.csl
+execute:
+  echo: false
+  warning: false
+  message: false
+format:
+  revealjs:
+    theme: simple
+    slide-number: c/t
+    width: 1280
+    height: 720
+    margin: 0.08
+    fontsize: 26px
+    transition: fade
+    center: false
+    embed-resources: true
+    fig-align: center
+---
+
+```{r setup-slides, include=FALSE}
+library(readxl)
+library(knitr)
+library(MASS)
+
+dados <- as.data.frame(read_excel("DATA/2026_Ricardocruz.xlsx", sheet = "Data"))
+dados$Viewssub  <- dados$Viewsub
+dados$Studio    <- factor(dados$Studio, levels = c("No", "Yes"))
+dados$Pandemic  <- factor(dados$Pandemic, levels = c("No", "Yes"))
+dados$Metalhero <- factor(dados$Metalhero, levels = c("No", "Yes"))
+dados$Category  <- factor(dados$Category)
+dados$Broadcast <- factor(dados$Broadcast)
+
+calc_vif_colunas <- function(modelo) {
+  X <- model.matrix(modelo)[, -1, drop = FALSE]
+  vifs <- numeric(ncol(X))
+  names(vifs) <- colnames(X)
+  for (j in seq_len(ncol(X))) {
+    r2_j <- summary(lm(X[, j] ~ X[, -j]))$r.squared
+    vifs[j] <- 1 / (1 - r2_j)
+  }
+  vifs
+}
+
+teste_bp <- function(modelo) {
+  e2 <- residuals(modelo)^2
+  X  <- model.matrix(modelo)
+  aux <- lm(e2 ~ X[, -1])
+  est_bp <- nrow(X) * summary(aux)$r.squared
+  gl_bp  <- ncol(X) - 1
+  c(BP = est_bp, gl = gl_bp, p_valor = pchisq(est_bp, df = gl_bp, lower.tail = FALSE))
+}
+
+mod_completo <- lm(Viewssub ~ Lifetime + Length + Likes + Comments + Singers +
+                     Studio + Pandemic + Year + Category + Broadcast, data = dados)
+mod_sem_mult <- lm(Viewssub ~ Lifetime + Length + Likes + Singers +
+                     Studio + Pandemic + Year + Category + Broadcast, data = dados)
+mod_reduzido <- lm(Viewssub ~ Likes + Length, data = dados)
+mod_final    <- lm(sqrt(Viewssub) ~ Likes + Length, data = dados)
+```
+
+## Descrição do Problema e Objetivo
+
+:::: {.columns}
+::: {.column width="55%"}
+- **Contexto:** Séries japonesas *tokusatsu* exibidas no Brasil nos anos 1980–1990 (*Jaspion*, *Jiraiya*, *Kamen Rider Black RX*, *Flashman*).
+- **Amostra:** $n = 29$ videoclipes publicados pelo cantor **Ricardo Cruz** no YouTube (coleta em 01/12/2026; $191\text{ mil}$ inscritos).
+- **Variável Resposta (*Viewssub*):**
+  $$\text{Viewssub} = \frac{\text{Visualizações do vídeo}}{\text{Inscritos no canal}}$$
+:::
+
+::: {.column width="45%"}
+- **Interpretação substantiva:**
+  - $\text{Viewssub} > 1$: alcance além da base de inscritos.
+- **Objetivo:**
+  - Ajustar, diagnosticar e interpretar um modelo de regressão linear múltipla [@montgomery2021] para explicar *Viewssub* no ambiente R [@rcore2025].
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min 15 s.Contextualizar o gênero tokusatsu, o canal de Ricardo Cruz, a definição da razão Viewssub e o objetivo da modelagem.
+:::
+
+## Triagem Inicial das Variáveis do Banco
+
+Das **22 variáveis** originais, aplicou-se triagem prévia para evitar dependência artificial e singularidades exatas:
+
+| Grupo Excluído | Variáveis | Justificativa Técnica |
+|---|---|---|
+| **Derivadas da resposta** | *Views*, *Likesviews* | $\text{Viewssub} = \text{Views}/191.000$ ($r=1$) e $\text{Likesviews} \propto \text{Likes}/\text{Viewssub}$ |
+| **Identificadores / Rótulos** | *Video*, *Link*, *Seriejp*, *Seriebr*, *Label* | Identificadores únicos ou 15 franquias distintas ($10$ com $n=1$) |
+| **Colinearidade perfeita** | *Collected*, *Posted*, *Timespan*, *Metalhero* | *Collected* é constante; $\text{Lifetime} = \text{Collected}-\text{Posted}$; $\text{Length} = 86.400\times\text{Timespan}$ |
+
+- **Preditoras candidatas retidas (10 variáveis):** *Lifetime*, *Length*, *Likes*, *Comments*, *Singers*, *Studio*, *Pandemic*, *Year*, *Category* e *Broadcast*.
+
+::: {.notes}
+Tempo sugerido: 1 min 15 s. Destacar o cuidado metodológico exigido no enunciado de não usar Views nem Likesviews porque geram dependência algébrica direta com Viewssub.
+:::
+
+## Metodologia Estatística Utilizada
+
+1. **Análise Exploratória (AED):** medidas de posição, dispersão ($\text{DP}$ e $\text{CV}\%$), frequências relativas, *box-plots*, histogramas e matriz de correlações de Pearson.
+2. **Estimação e Multicolinearidade:** ajuste do Modelo Completo por Mínimos Quadrados Ordinários (MQO) e diagnóstico via **Fator de Inflação da Variância** ($\text{VIF}_j > 10$ indica colinearidade severa [@montgomery2021]).
+3. **Seleção de Variáveis:** eliminação *backward* ao nível $\alpha = 5\%$ validada pelo **Teste $F$ Parcial** (ANOVA entre modelos aninhados).
+4. **Diagnóstico de Adequação:** resíduos *studentizados* ($t_i$), normalidade (**Shapiro-Wilk**), homocedasticidade (**Breusch-Pagan**), alavancagem ($h_{ii} > 2p/n$) e **Distância de Cook** ($D_i$).
+5. **Transformação de Potência:** método de **Box-Cox** ($y^{(\lambda)}$) para estabilização de variância e reajuste do Modelo Final.
+
+::: {.notes}
+Tempo sugerido: 1 min 10 s. Apresentar o roteiro metodológico completo que conecta todas as etapas do trabalho.
+:::
+
+## Análise Exploratória: Variáveis Qualitativas
+
+:::: {.columns}
+::: {.column width="62%"}
+```{r slide-qual, fig.width=7.4, fig.height=5.0}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(3.8, 3.8, 2.5, 1.0), cex.main = 0.95, cex.axis = 0.85)
+
+tb_st <- table(ifelse(dados$Studio == "Yes", "Sim", "Não"))
+b1 <- barplot(tb_st, col = c("#B0C4DE", "#2B5C8F"), ylim = c(0, 29), main = "Estúdio (Studio)", ylab = "Vídeos", las = 1)
+text(b1, tb_st, sprintf("%d (%.1f%%)", tb_st, prop.table(tb_st)*100), pos = 3, cex = 0.82, font = 2)
+
+tb_pd <- table(ifelse(dados$Pandemic == "Yes", "Sim", "Não"))
+b2 <- barplot(tb_pd, col = c("#6BAED6", "#D95F02"), ylim = c(0, 22), main = "Pandemia (Pandemic)", ylab = "Vídeos", las = 1)
+text(b2, tb_pd, sprintf("%d (%.1f%%)", tb_pd, prop.table(tb_pd)*100), pos = 3, cex = 0.82, font = 2)
+
+tb_ct <- sort(table(dados$Category), decreasing = TRUE)
+b3 <- barplot(tb_ct, col = c("#2B5C8F", "#4EB3D3", "#7BCCC4", "#BAE4BC"), ylim = c(0, 20), main = "Subgênero (Category)", ylab = "Vídeos", cex.names = 0.72, las = 1)
+text(b3, tb_ct, sprintf("%d (%.0f%%)", tb_ct, prop.table(tb_ct)*100), pos = 3, cex = 0.78, font = 2)
+
+tb_br <- sort(table(gsub("Rede ", "", dados$Broadcast)), decreasing = TRUE)
+b4 <- barplot(tb_br, col = c("#2B5C8F", "#6BAED6", "#CCCCCC"), ylim = c(0, 28), main = "Emissora (Broadcast)", ylab = "Vídeos", las = 1)
+text(b4, tb_br, sprintf("%d (%.1f%%)", tb_br, prop.table(tb_br)*100), pos = 3, cex = 0.80, font = 2)
+par(op)
+```
+:::
+
+::: {.column width="38%"}
+- **Produção:** $82,8\%$ gravados em estúdio ($24$ vídeos).
+- **Período:** $41,4\%$ lançados na pandemia.
+- **Subgênero:** domínio de *Metal hero* ($55,2\%$).
+- **Emissora:** $79,3\%$ da Rede Manchete; **apenas 1 vídeo** da Rede Record (*Spectreman*).
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min. Ressaltar a predominância de estúdio, Metal hero e Manchete, além da observação única na Rede Record.
+:::
+
+## Análise Exploratória: Resposta e Quantitativas
+
+:::: {.columns}
+::: {.column width="56%"}
+```{r slide-resp, fig.width=6.8, fig.height=4.8}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(1, 2), mar = c(4.2, 4.0, 2.6, 0.8), cex.main = 0.92, cex.axis = 0.82)
+
+hist(dados$Viewssub, breaks = "FD", prob = TRUE, col = "gray88", border = "gray45",
+     main = "Densidade de Viewssub", xlab = "Viewssub", ylab = "Densidade", las = 1)
+lines(density(dados$Viewssub, from = 0), col = "#2B5C8F", lwd = 2.2)
+abline(v = c(mean(dados$Viewssub), median(dados$Viewssub)), col = c("firebrick", "darkgreen"), lwd = 2, lty = c(1, 2))
+legend("topright", c("Média: 2,18", "Mediana: 1,30"), col = c("firebrick", "darkgreen"), lwd = 2, lty = c(1, 2), bty = "n", cex = 0.78)
+
+boxplot(dados$Viewssub, col = "#DCE6F2", border = "#2B5C8F", pch = 19, outcol = "firebrick",
+        main = "Box-plot de Viewssub", ylab = "Viewssub", las = 1)
+points(1, mean(dados$Viewssub), col = "firebrick", pch = 18, cex = 1.5)
+text(c(1.03, 1.03), dados$Viewssub[c(3, 5)], c("Obs.3 RX (15,86)", "Obs.5 Jaspion (7,39)"), pos = 4, cex = 0.75, col = "firebrick")
+par(op)
+```
+:::
+
+::: {.column width="44%"}
+| Variável | Média | Mediana | DP | CV% |
+|---|---:|---:|---:|---:|
+| *Viewssub* | 2,18 | 1,30 | 3,05 | 139,9% |
+| *Likes* (mil) | 12,19 | 7,60 | 13,37 | 109,7% |
+| *Comments* | 993,4 | 657,0 | 1330,4 | 133,9% |
+| *Length* (s) | 236,0 | 217,0 | 102,2 | 43,3% |
+| *Lifetime* (d) | 2334 | 2441 | 760,8 | 32,6% |
+
+- Forte **assimetria positiva** e 2 vídeos atípicos: **Obs. 3 (*RX*)** e **Obs. 5 (*Jaspion Symphony*, $753\text{ s}$)**.
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min 15 s. Destacar a forte assimetria de Viewssub (média bem maior que a mediana, CV de 140%) e os dois pontos atípicos: RX (maior Viewssub) e Space Wolf Symphony (único vídeo longo, com 753 segundos).
+:::
+
+## Relações Bivariadas e Matriz de Correlação
+
+:::: {.columns}
+::: {.column width="54%"}
+```{r slide-disp, fig.width=6.5, fig.height=4.8}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.4, 0.8), cex.main = 0.88, cex.axis = 0.80)
+for (v in c("Likes", "Comments", "Length", "Lifetime")) {
+  x <- dados[[v]]; y <- dados$Viewssub
+  plot(x, y, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+       main = sprintf("Viewssub vs. %s (r = %.2f)", v, cor(x, y)),
+       xlab = v, ylab = "Viewssub", las = 1)
+  abline(lm(y ~ x), col = "firebrick", lwd = 1.8)
+  points(x[c(3, 5)], y[c(3, 5)], col = "firebrick", pch = 1, cex = 1.5, lwd = 1.8)
+}
+par(op)
+```
+:::
+
+::: {.column width="46%"}
+```{r slide-heat, fig.width=5.4, fig.height=4.8}
+op <- par(no.readonly = TRUE)
+vc <- c("Viewssub", "Likes", "Comments", "Length", "Lifetime", "Singers", "Year")
+mc <- cor(dados[, vc]); nv <- ncol(mc); mp <- t(mc[nv:1, ])
+pal <- colorRampPalette(c("#B2182B", "#F7F7F7", "#2166AC"))(100)
+par(mar = c(4.8, 4.8, 2.4, 0.8), cex.main = 0.90)
+image(1:nv, 1:nv, mp, zlim = c(-1, 1), col = pal, axes = FALSE, xlab = "", ylab = "", main = "Correlações de Pearson")
+axis(1, 1:nv, vc, las = 2, cex.axis = 0.78)
+axis(2, 1:nv, rev(vc), las = 1, cex.axis = 0.78)
+box()
+for (i in 1:nv) for (j in 1:nv) {
+  text(i, j, sprintf("%.2f", mp[i, j]), cex = 0.72, font = 2, col = ifelse(abs(mp[i, j]) > 0.65, "white", "black"))
+}
+par(op)
+```
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min. Apontar r = 0,93 entre Viewssub e Likes, e chamar atenção para r = 0,89 (Likes x Comments) e r = 0,87 (Length x Comments), que antecipam multicolinearidade.
+:::
+
+## Modelo Completo e Diagnóstico de Multicolinearidade
+
+:::: {.columns}
+::: {.column width="54%"}
+| Regressor | $\hat{\beta}$ (Completo) | VIF (Completo) | VIF (s/ *Comments*) |
+|---|---:|---:|---:|
+| *Comments* | $-0,0022^{**}$ | **64,67** | *Excluída* |
+| *Likes* | $+0,3895^{***}$ | **22,89** | **3,00** |
+| *Length* | $+0,0040^{\text{ns}}$ | **22,80** | **3,16** |
+| *Singers* | $+0,2612^{\text{ns}}$ | 2,62 | 2,60 |
+| *Year* | $+0,0411^{\text{ns}}$ | 2,42 | 2,31 |
+| *Lifetime* | $+0,0001^{\text{ns}}$ | 2,01 | 2,00 |
+| Demais (*dummies*) | não signif. | $\le 3,08$ | $\le 2,69$ |
+:::
+
+::: {.column width="46%"}
+- **Diagnóstico ($\text{VIF} > 10$):**
+  - Colinearidade severa em *Comments* ($64,67$), *Likes* ($22,89$) e *Length* ($22,80$).
+  - **Inversão de sinal:** correlação marginal de *Comments* é $+0,67$, mas $\hat{\beta}_{\text{Comments}} < 0$!
+- **Estratégia adotada:**
+  - Exclusão de *Comments* ($R^2_j = 98,5\%$ redundante).
+  - Todos os VIFs caem para **$\le 3,16$** ($R^2 = 0,9663$).
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min 20 s. Explicar os dois sintomas clássicos do livro de Montgomery: VIF muito acima de 10 (chegando a 64,67) e inversão do sinal de Comments. Mostrar como retirar apenas Comments resolve toda a multicolinearidade.
+:::
+
+## Significância ($5\%$) e Proposição do Modelo Reduzido
+
+- No modelo sem multicolinearidade, **7 variáveis não são significativas** ($\alpha = 5\%$): *Pandemic*, *Year*, *Singers*, *Category*, *Studio*, *Broadcast* e *Lifetime* ($p > 0,05$).
+- **Eliminação *backward* passo a passo** retém apenas *Likes* ($p < 0,0001$) e *Length* ($p < 0,0001$):
+  $$\widehat{\text{Viewssub}} = 1,5451 + 0,2595\,\text{Likes} - 0,0107\,\text{Length}$$
+- **Justificativa formal — Teste $F$ Parcial (ANOVA entre modelos aninhados):**
+  - $H_0$: os $10$ parâmetros das variáveis excluídas são conjuntamente nulos.
+  - Estatística: **$F_{10,\,16} = 1,1193 \implies \text{valor-}p = 0,4056 > 0,05$** (não se rejeita $H_0$).
+- **Qualidade:** $R^2 = 94,28\%$, $R^2_{aj} = 93,84\%$ e $\text{VIF} = 1,53$.
+
+::: {.notes}
+Tempo sugerido: 1 min 10 s. Enfatizar que a exclusão conjunta das 7 variáveis foi formalmente validada pelo teste F parcial (p = 0,4056), atendendo ao princípio da parcimônia.
+:::
+
+## Diagnóstico de Resíduos: Modelo Reduzido Original
+
+:::: {.columns}
+::: {.column width="60%"}
+```{r slide-diag-red, fig.width=7.2, fig.height=5.0}
+sr_red <- studres(mod_reduzido)
+yh_red <- fitted(mod_reduzido)
+ck_red <- cooks.distance(mod_reduzido)
+
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.4, 0.8), cex.main = 0.88, cex.axis = 0.80)
+
+plot(yh_red, sr_red, pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Resíduos Studentizados vs. Ajustados", xlab = "Ajustados", ylab = "ti", las = 1)
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("firebrick", "gray40", "firebrick"))
+text(yh_red[c(3, 5)], sr_red[c(3, 5)], c("3 (RX)", "5"), pos = 2, cex = 0.75, col = "firebrick")
+
+qqnorm(sr_red, pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Q-Q Normal (p = 0,1124)", xlab = "Teóricos", ylab = "Amostrais", las = 1)
+qqline(sr_red, col = "firebrick", lwd = 2)
+
+plot(yh_red, sqrt(abs(sr_red)), pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Escala-Locação (BP p = 0,0004)", xlab = "Ajustados", ylab = expression(sqrt("|ti|")), las = 1)
+lines(lowess(yh_red, sqrt(abs(sr_red))), col = "firebrick", lwd = 2)
+
+plot(1:nrow(dados), ck_red, type = "h", lwd = 2, col = "#2B5C8F", main = "Distância de Cook", xlab = "Observação", ylab = "Cook Di", las = 1)
+abline(h = 4/nrow(dados), lty = 2, col = "firebrick")
+text(c(3, 5), ck_red[c(3, 5)], c("Obs.3 (15,7)", "Obs.5 (31,2)"), pos = 4, cex = 0.72, col = "firebrick")
+par(op)
+```
+:::
+
+::: {.column width="40%"}
+- **Problema 1 — Heterocedasticidade:**
+  - Formato de funil nítido; Breusch-Pagan **$BP = 15,78$ ($p = 0,0004$)**.
+- **Problema 2 — Pontos influentes:**
+  - **Obs. 3 (*RX*):** $t_3 = 7,70$; $D_3 = 15,72$.
+  - **Obs. 5 (*Jaspion*):** $h_{55} = 0,951$; $D_5 = 31,18$.
+- **Ação:** transformar a resposta!
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min 15 s. Mostrar o efeito funil no gráfico Escala-Locação (p = 0,0004 no Breusch-Pagan) e o resíduo studentizado explosivo de RX (7,70), justificando a busca por uma transformação de Box-Cox.
+:::
+
+## Proposta de Transformação: Método de Box-Cox
+
+:::: {.columns}
+::: {.column width="56%"}
+```{r slide-boxcox, fig.width=6.6, fig.height=4.7}
+op <- par(no.readonly = TRUE)
+par(mar = c(4.2, 4.2, 2.5, 1.0), cex.main = 0.92, cex.axis = 0.85)
+boxcox(mod_reduzido, lambda = seq(-0.2, 1.4, by = 0.02),
+       xlab = expression(lambda), ylab = "Log-verossimilhança perfilada")
+title(main = "Perfil de Box-Cox (Viewssub ~ Likes + Length)")
+abline(v = 0.5, col = "#2B5C8F", lwd = 2.2, lty = 2)
+abline(v = 1.0, col = "firebrick", lwd = 2.0, lty = 3)
+legend("bottomleft", c("Raiz quadrada (lambda = 0,5)", "Escala original (lambda = 1,0)"),
+       col = c("#2B5C8F", "firebrick"), lwd = 2, lty = c(2, 3), bty = "n", cex = 0.80)
+par(op)
+```
+:::
+
+::: {.column width="44%"}
+- **Estimativa ótima:** $\hat{\lambda} = 0,68$ com IC $95\%$ $[0,54;\, 0,78]$ (e $\hat{\lambda} = 0,50$ a $0,60$ nos modelos alternativos).
+- **Rejeição da escala linear:** $\lambda = 1$ está fora do IC $95\%$.
+- **Transformação escolhida ($\lambda = 0,5$):**
+  $$Y^* = \sqrt{\text{Viewssub}}$$
+  Transformação canônica estabilizadora de variância para razões de contagens [@montgomery2021].
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min. Explicar que lambda = 1 é claramente rejeitado e que a raiz quadrada (lambda = 0,5) estabiliza teoricamente dados de contagem/razão mantendo interpretação clara.
+:::
+
+## Adequação do Modelo Final Transformado
+
+:::: {.columns}
+::: {.column width="58%"}
+```{r slide-diag-final, fig.width=7.0, fig.height=4.9}
+sr_fin <- studres(mod_final)
+yh_fin <- fitted(mod_final)
+
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.4, 0.8), cex.main = 0.88, cex.axis = 0.80)
+
+plot(yh_fin, sr_fin, pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Resíduos vs. Ajustados", xlab = "Ajustados", ylab = "ti", las = 1)
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("firebrick", "gray40", "firebrick"))
+
+qqnorm(sr_fin, pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Q-Q Normal (p = 0,6128)", xlab = "Teóricos", ylab = "Amostrais", las = 1)
+qqline(sr_fin, col = "firebrick", lwd = 2)
+
+plot(yh_fin, sqrt(abs(sr_fin)), pch = 19, col = adjustcolor("#2B5C8F", 0.8), main = "Escala-Locação (BP p = 0,6345)", xlab = "Ajustados", ylab = expression(sqrt("|ti|")), las = 1)
+lines(lowess(yh_fin, sqrt(abs(sr_fin))), col = "#2B5C8F", lwd = 2)
+
+plot(dados$Viewssub, yh_fin^2, pch = 19, col = adjustcolor("#2B5C8F", 0.85), main = "Observado vs. Predito", xlab = "Viewssub obs.", ylab = "Viewssub pred.", las = 1)
+abline(0, 1, col = "firebrick", lwd = 2, lty = 2)
+par(op)
+```
+:::
+
+::: {.column width="42%"}
+| Critério | Escala Original | Escala $\sqrt{Y}$ |
+|---|---:|---:|
+| Shapiro-Wilk ($p$) | $0,1124$ | **0,6128** |
+| Breusch-Pagan ($p$) | $0,0004$ | **0,6345** |
+| $t_3$ (*RX*) | $+7,70$ | **$-1,00$** |
+| Cook $D_3$ (*RX*) | $15,72$ | **0,86** |
+
+- Homocedasticidade e normalidade **plenamente atendidas**.
+- Obs. 5 mantém $h_{55} = 0,951$ (pois $\mathbf{H}$ depende só de $\mathbf{X}$), sendo mantida por ser observação genuína.
+:::
+::::
+
+::: {.notes}
+Tempo sugerido: 1 min 20 s. Comparar diretamente antes e depois: Breusch-Pagan salta de 0,0004 para 0,6345, Shapiro-Wilk vai a 0,6128, e RX deixa de ser outlier. Explicar por que a alavancagem h_55 não muda ao transformar Y.
+:::
+
+## Discussão e Interpretação do Modelo Final
+
+**Equação estimada** ($R^2 = 91,48\%$; $R^2_{aj} = 90,82\%$; $F_{2,\,26} = 139,6$, $p < 0,0001$):
+
+$$\widehat{\sqrt{\text{Viewssub}}} = 0,9918 + 0,0617\,\text{Likes} - 0,0020\,\text{Length} \quad \Longleftrightarrow \quad \widehat{\text{Viewssub}} = \left(0,9918 + 0,0617\,\text{Likes} - 0,0020\,\text{Length}\right)^2$$
+
+- **Curtidas (*Likes*: $\hat{\beta}_1 = +0,0617$; $t = 15,39$; $p < 0,0001$):**
+  - Mantendo *Length* constante, $+1.000$ curtidas elevam $\widehat{\sqrt{\text{Viewssub}}}$ em **$+0,0617$** unidade.
+  - Efeito marginal crescente na escala original ($\partial \widehat{Y}/\partial \text{Likes} = 2\widehat{\sqrt{Y}}\hat{\beta}_1$): em um vídeo mediano ($217\text{ s}$; $7,6\text{ mil}$ curtidas), $+1.000$ curtidas geram **$+0,127$ visualização/inscrito** ($\approx +24,3\text{ mil}$ views).
+- **Duração (*Length*: $\hat{\beta}_2 = -0,0020$; $t = -3,79$; $p = 0,0008$):**
+  - Mantendo *Likes* constante, $+60\text{ s}$ ($1\text{ min}$) reduzem $\widehat{\sqrt{\text{Viewssub}}}$ em **$-0,1192$** unidade (efeito ancorado pela menor taxa de *replay* do tributo sinfônico de $753\text{ s}$).
+
+::: {.notes}
+Tempo sugerido: 1 min 30 s. Interpretar com clareza o sinal, a magnitude e a condição ceteris paribus de cada preditora tanto na escala raiz quadrada quanto na escala original de Viewssub.
+:::
+
+## Conclusões e Referências
+
+- **Síntese dos resultados:**
+  - A remoção de *Comments* ($\text{VIF} = 64,67$) eliminou a multicolinearidade severa sem perda de interpretabilidade.
+  - Variáveis históricas e contextuais (*Category*, *Broadcast*, *Year*, *Studio*, *Pandemic*, *Singers*, *Lifetime*) não foram estatisticamente significativas a $5\%$ ($p = 0,4056$ no teste $F$ parcial).
+  - A transformação raiz quadrada ($\sqrt{\text{Viewssub}}$), fundamentada via Box-Cox, corrigiu a heterocedasticidade e estabilizou os resíduos ($R^2 = 91,48\%$).
+  - O engajamento ativo por **curtidas** é o principal motor da expansão de alcance além dos inscritos, modulado pela duração da obra audiovisual.
+
+**Referências:**
+
+::: {#refs}
+:::
+
+::: {.notes}
+Tempo sugerido: 1 min. Fechar retomando o objetivo, destacando a coerência entre diagnóstico e modelo final, e agradecer à banca (total ~15 min 45 s, exatamente na meta de 16 minutos!).
+:::

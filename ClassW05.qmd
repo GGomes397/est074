@@ -1,0 +1,165 @@
+---
+title: "Classwork 005"
+author: "Geisielen Gomes & Douglas Oliveira "
+format: html
+editor: visual
+---
+
+## Resumo
+
+O presente trabalho tem como objetivo avaliar quais ações relacionadas a `sp200` que é o retorno total do mercado de ações da empresa 200 maiores empresas da Estados Unidos e ver quais empresa ter o tem maior efeito sobre ação e se essa ação tem uma tendencia de subir , se ela tem alta volatilidade ou não .
+
+### Palavras Chave
+
+**Bolsa de ações ;Mercado financeiro ; Regressão linear**
+
+# Introdução
+
+A volatilidade de ações é médida pelo desvião padrão dessa ação por um determinado período de tempo , apesar do cálculo do desvio padrão não ser díficil de ser calculado ele não responde a pergunta em relação ao índice do mercado padrão onde nós entendemos como em média uma classe de ativos se comporta o que o desvio padrão nos informa é volatilidade daquela ação e o retorno total dessa ação .
+
+No nosso caso estamos avaliando o retorno das 500 maiores empresas de capital aberto Estados Unidos então para respondermos a volatilidade dessa ação vamos fazer uma regressão linear simples e se o nosso beta for um valor próximo de 1 temos que essas 500 empresas em média tive um crescimento no valor das ações e se tivermos uma valor maior que 1 no coeficiente $\beta$ temos que em médias essas empresas estão com uma alta volatilidade nas suas ações .
+
+# Ánalise exploratória
+
+```{r}
+#| echo: false
+library(readxl)
+df <- read_excel("C:/Users/Acer/Documents/git/est074/Beta.xlsx")
+df$Months <- format(df$Month, "%B")
+df$Ano <- format(df$Month, "%Y")
+str(df)
+```
+
+```{r}
+#| echo: false
+nomes_acoes <- setdiff(colnames(df), c("Month", "Ano", "Mes", "Months","S&P 500"))
+for (acao in nomes_acoes) {
+  cat(acao,"\n------\nMédia ", mean(df[[acao]]),
+      "\nVolatilidade da ação ",sd(df[[acao]]),"\n------\n")
+}
+```
+
+```{r}
+#| echo: false
+for (acao in nomes_acoes) {
+  cat("Correlção entre S&P 500 ", acao,
+      " ",cor(df[[acao]],df$`S&P 500`),"\n------\n")
+}
+```
+
+# Ánalise Gráfica
+
+```{r}
+#| echo: false
+par(mfrow=c(2,4))
+for (acao in nomes_acoes) {
+  boxplot(df[[acao]] ~ df$Ano,
+          col = "skyblue",
+          main = paste("Retornos de", acao, "por Ano"),
+          xlab = "Ano",
+          ylab = "Retorno Mensal")
+}
+```
+
+```{r}
+pairs(df[2:8], main="Correlação entre as Ações",labels = nomes_acoes)
+```
+
+# Modelo de Regressão
+
+### Microsoft
+
+```{r}
+#| echo: false
+lm(df$Microsoft ~ df$`S&P 500`)
+```
+
+### Exxon Mobil
+
+```{r}
+#| echo: false
+lm(df$`Exxon Mobil` ~ df$`S&P 500`)
+
+```
+
+### Caterpillar
+
+```{r}
+#| echo: false
+lm(df$Caterpillar ~ df$`S&P 500`)
+
+```
+
+### Johnson & Johnson
+
+```{r}
+#| echo: false
+lm(df$`Johnson & Johnson`~ df$`S&P 500`)
+
+```
+
+### McDonald's
+
+```{r}
+#| echo: false
+lm(df$`McDonald's`~ df$`S&P 500`)
+
+```
+
+### Sandisk
+
+```{r}
+#| echo: false
+lm(df$Sandisk ~ df$`S&P 500`)
+
+```
+
+### Qualcomm
+
+```{r}
+#| echo: false
+lm(df$Qualcomm ~ df$`S&P 500`)
+```
+
+### Procter & Gamble
+
+```{r}
+#| echo: false
+lm(df$`Procter & Gamble` ~ df$`S&P 500`)
+
+```
+
+## Perguntas
+
+### 1. Calcule a estatística descritiva para cada ação e o S&P 500. Comente seus resultados.Quais ações são as mais voláteis?
+
+A ação com o maior desvio padrão é a Sandisk , com isso concluímos que Sandisk é a mais volátil desse conjunto de dados .
+
+### 2. Calcule o valor de beta para cada ação. Quais dessas ações você acha que teria o melhor desempenho em um mercado em alta? Qual você acha que manteria seu melhor valor em um mercado em baixa?
+
+Ação da Sandisk é que tem o maior $\beta_1$ então se o mercado esta em alta ela deve ser a ação que teria o melhor desempenho . Já pra quando o mercado esta em baixa eu investiria na Johnson & Johnson.
+
+### 3. Comente sobre quanto retorno das ações individuais é explicado pelo mercado.
+
+```{r}
+#| echo: false
+for (acao in nomes_acoes) {
+  a <- lm(df$`S&P 500`~df[[acao]])
+  b <- summary(a)
+  b$r.squared
+
+  cat(acao,"\nR^2: ",b$r.squared,"\n------\n")
+}
+```
+
+A variabilidade da ação da Microsoft é explicada 7.07% pelo mercado , Exxon Mobil 12.09% , Caterpillar 32.88 %, já Johnson & Johnson tem um probabilidade tão baixa que nem vamos considerar que ela é explicada pelo mercado , McDonalds 33.78%, Sandisk 12.31% , Qualcomm 18.65% e Procter & Gamble 12.94%.
+
+## Conclusão
+
+Este trabalho teve como objetivo analisar o risco de oito ações por meio de medidas descritivas de volatilidade e de modelos de regressão linear simples, utilizando o S&P 500 como indicador do comportamento do mercado acionário.
+
+A análise descritiva identificou a Sandisk como a ação com maior desvio padrão dos retornos, aproximadamente 0,1954, indicando maior volatilidade individual na amostra. Entretanto, a volatilidade isoladamente não permite avaliar a sensibilidade de uma ação às variações do mercado, tornando necessária a análise dos betas estimados.
+
+Os resultados preliminares dos modelos indicaram que a Sandisk apresentou o maior beta, aproximadamente 2,605, sugerindo maior sensibilidade às variações do S&P 500. Em contrapartida, a Johnson & Johnson apresentou beta próximo de zero, indicando uma relação linear quase nula com o índice no período analisado. A análise do coeficiente de determinação mostrou que a relação linear com o mercado explicou uma parcela relativamente maior da variabilidade dos retornos da McDonald's e da Caterpillar, enquanto apresentou capacidade explicativa praticamente nula para a Johnson & Johnson.
+
+Conclui-se que as ações analisadas apresentam diferentes níveis de volatilidade e sensibilidade ao mercado, e que o S&P 500 não explica igualmente a variabilidade dos retornos de todas elas. Portanto, a avaliação do risco deve considerar conjuntamente a volatilidade individual, o beta e a capacidade explicativa do modelo. Ressalta-se que os resultados se referem aos 36 meses observados e não garantem o comportamento futuro das ações.

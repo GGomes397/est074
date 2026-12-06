@@ -1,0 +1,6 @@
+project:
+  type: default
+
+lang: pt-BR
+bibliography: referencias.bib
+csl: associacao-brasileira-de-normas-tecnicas.csl

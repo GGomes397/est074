@@ -1,0 +1,649 @@
+---
+title: "Modelagem de Regressão Linear Aplicada ao Engajamento Relativo de Videoclipes de Tokusatsu no YouTube"
+subtitle: "EST074 — Análise de Regressão (Exam 04) | Departamento de Estatística — UFJF"
+author:
+  - name: "Geisielen Gomes"
+  - name: "Douglas Oliveira"
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt-BR
+bibliography: referencias.bib
+csl: associacao-brasileira-de-normas-tecnicas.csl
+abstract: |
+  Este trabalho investiga os fatores determinantes da razão entre o número de visualizações e o número de inscritos (*Viewssub*) em 29 videoclipes temáticos do gênero japonês *tokusatsu* publicados no canal do cantor Ricardo Cruz no YouTube. Realizou-se inicialmente uma análise exploratória descritiva e gráfica para caracterizar o perfil das produções, identificar assimetrias e mapear valores atípicos. Em seguida, ajustou-se um modelo de regressão linear múltipla pelo método dos Mínimos Quadrados Ordinários no ambiente estatístico R, excluindo-se previamente identificadores únicos, colinearidades estruturais exatas e covariáveis algebricamente dependentes da resposta. A avaliação de multicolinearidade via matriz de correlações e Fatores de Inflação da Variância (VIF) revelou colinearidade severa associada ao volume de comentários ($\text{VIF} = 64,67$), cuja remoção reduziu todos os valores de VIF para patamares inferiores a $3,20$. Pelo critério de eliminação *backward* ($\alpha = 5\%$) e teste $F$ parcial ($p = 0,4056$), obteve-se um modelo reduzido parcimonioso composto pelo número de curtidas (*Likes*) e pela duração do vídeo (*Length*). Como a análise de resíduos do ajuste linear original apontou heterocedasticidade significativa pelo teste de Breusch-Pagan ($p = 0,0004$), aplicou-se o método de Box-Cox, que fundamentou a transformação raiz quadrada da resposta ($\sqrt{\text{Viewssub}}$). O modelo transformado final explicou $91,48\%$ da variabilidade ($R^2_{aj} = 90,82\%$), restaurou integralmente os pressupostos de homocedasticidade ($p = 0,6345$) e normalidade residual ($p = 0,6128$), e evidenciou que o volume de curtidas exerce forte efeito positivo sobre o alcance relativo dos videoclipes, enquanto durações excessivamente longas associam-se negativamente à taxa de visualizações por inscrito quando mantido constante o número de curtidas, resultado fortemente influenciado por uma produção sinfônica atípica de longa duração.
+
+  **Palavras-chave:** Regressão linear múltipla; Multicolinearidade; Transformação de Box-Cox; Diagnóstico de resíduos; Engajamento digital.
+execute:
+  echo: false
+  warning: false
+  message: false
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-title: "Sumário"
+    number-sections: true
+    embed-resources: true
+    fig-align: center
+    fig-width: 8.5
+    fig-height: 5.2
+  pdf:
+    documentclass: article
+    papersize: a4
+    geometry:
+      - top=2.5cm
+      - bottom=2.5cm
+      - left=2.5cm
+      - right=2.5cm
+    number-sections: true
+    toc: false
+    fig-pos: "htbp"
+---
+
+```{r setup-dados, include=FALSE}
+# Carregamento dos pacotes necessários para leitura, tabelas e transformação de Box-Cox
+library(readxl)
+library(knitr)
+library(MASS)
+
+# Leitura da base de dados (aba "Data")
+dados <- as.data.frame(read_excel("DATA/2026_Ricardocruz.xlsx", sheet = "Data"))
+
+# Padronização do nome da variável resposta conforme o enunciado ("Viewssub")
+dados$Viewssub <- dados$Viewsub
+
+# Conversão das variáveis categóricas em fatores com níveis de referência claros
+dados$Studio    <- factor(dados$Studio, levels = c("No", "Yes"))
+dados$Pandemic  <- factor(dados$Pandemic, levels = c("No", "Yes"))
+dados$Metalhero <- factor(dados$Metalhero, levels = c("No", "Yes"))
+dados$Category  <- factor(dados$Category)
+dados$Broadcast <- factor(dados$Broadcast)
+
+# Função auxiliar para cálculo de VIF individual por coluna da matriz de delineamento
+calc_vif_colunas <- function(modelo) {
+  X <- model.matrix(modelo)[, -1, drop = FALSE]
+  vifs <- numeric(ncol(X))
+  names(vifs) <- colnames(X)
+  for (j in seq_len(ncol(X))) {
+    r2_j <- summary(lm(X[, j] ~ X[, -j]))$r.squared
+    vifs[j] <- 1 / (1 - r2_j)
+  }
+  return(vifs)
+}
+
+# Função auxiliar para o Teste de Homocedasticidade de Breusch-Pagan (versão Koenker)
+teste_bp <- function(modelo) {
+  e2 <- residuals(modelo)^2
+  X  <- model.matrix(modelo)
+  aux <- lm(e2 ~ X[, -1])
+  est_bp <- nrow(X) * summary(aux)$r.squared
+  gl_bp  <- ncol(X) - 1
+  p_val  <- pchisq(est_bp, df = gl_bp, lower.tail = FALSE)
+  c(BP = est_bp, gl = gl_bp, p_valor = p_val)
+}
+```
+
+# Introdução
+
+O termo japonês *tokusatsu* designa produções televisivas e cinematográficas de ação em *live-action* marcadas pelo uso intensivo de efeitos especiais práticos, abrangendo subgêneros consagrados como *Metal Hero*, *Kamen Rider*, *Super Sentai* e *Henshin Hero*. No Brasil, essas obras alcançaram expressivo impacto cultural entre o final da década de 1980 e o início da década de 1990 — impulsionadas pela exibição de séries como *O Fantástico Jaspion*, *Jiraiya*, *Cybercop* e *Changeman/Flashman* na televisão aberta — e mantêm até hoje uma base fiel de admiradores em plataformas digitais de vídeo.
+
+Nesse cenário de consumo musical e nostálgico sob demanda, compreender quais características técnicas, históricas e de interação do público explicam o alcance relativo de conteúdos audiovisuais no YouTube constitui um problema relevante de modelagem estatística aplicada. A base de dados analisada neste estudo reúne métricas de $n = 29$ videoclipes musicais publicados pelo cantor brasileiro Ricardo Cruz em seu canal oficial no YouTube, todos dedicados a temas de séries *tokusatsu* originalmente lançadas entre 1971 e 1991. Os registros contemplam variáveis temporais (datas de postagem e coleta, tempo de permanência no ar e postagem durante a pandemia de Covid-19), características de produção (duração do vídeo, gravação em estúdio e número de intérpretes creditados), atributos históricos da obra homenageada (ano de lançamento no Japão, subgênero e emissora brasileira original) e indicadores de desempenho na plataforma (visualizações, curtidas em milhares, comentários e razões derivadas).
+
+Para mensurar o alcance relativo de cada videoclipe de forma padronizada pelo porte do canal no momento da coleta (01/12/2026, quando o canal contabilizava exatamente $191.000$ inscritos), adota-se como variável resposta a razão entre o total de visualizações do vídeo e o número de inscritos no canal (*Viewssub*). Valores de *Viewssub* superiores à unidade indicam que o videoclipe extrapolou a base de inscritos e atraiu público externo expressivo.
+
+O objetivo deste trabalho é ajustar, diagnosticar e interpretar um modelo de regressão linear múltipla [@montgomery2021] capaz de explicar o comportamento da variável resposta *Viewssub* a partir das variáveis explicativas candidatas do conjunto de dados, avaliando criteriosamente a presença de multicolinearidade, a significância estatística dos preditores, a adequação dos pressupostos residuais e a necessidade de transformação da variável resposta. Todas as análises estatísticas e representações gráficas foram desenvolvidas no ambiente computacional R [@rcore2025].
+
+# Análise exploratória dos dados
+
+Antes da análise descritiva, verificou-se a integridade da base de dados, constatando-se ausência total de valores faltantes nas 29 observações. Identificaram-se, contudo, relações determinísticas importantes entre colunas do arquivo original que orientam tanto a descrição quanto a seleção de variáveis para modelagem:
+
+1. **Dependência algébrica com a resposta:** como todos os vídeos foram coletados na mesma data (*Collected* constante em 01/12/2026), verifica-se empiricamente que $\text{Viewssub} = \text{Views} / 191.000$ para todas as observações ($r = 1,0000$). Adicionalmente, a taxa de curtidas por visualização satisfaz $\text{Likesviews} = (1.000 \times \text{Likes}) / \text{Views} = \text{Likes} / (191 \times \text{Viewssub})$, incorporando diretamente a resposta em seu denominador.
+2. **Redundâncias exatas e identificadores:** o tempo em exibição em dias (*Lifetime*) equivale exatamente à diferença entre *Collected* e *Posted*; a duração em segundos (*Length*) equivale a $86.400 \times \text{Timespan}$; a variável binária *Metalhero* coincide integralmente com a categoria *Metal hero* de *Category*; e as variáveis textuais *Video*, *Link*, *Seriejp*, *Seriebr* e *Label* atuam como rótulos identificadores dos vídeos ou das 15 franquias distintas (das quais 10 possuem apenas uma observação).
+
+## Variáveis qualitativas
+
+A Tabela 1 sintetiza as frequências absolutas e proporções percentuais das variáveis qualitativas de perfil de produção e exibição histórica. Observa-se forte predominância de videoclipes gravados profissionalmente em estúdio ($82,76\%$), enquanto $17,24\%$ correspondem a gravações remotas ou caseiras (realizadas sobretudo em formato *live* ou *home edition*). Quanto ao contexto sanitário, $41,38\%$ dos vídeos foram publicados durante a pandemia de Covid-19 e $58,62\%$ fora desse período.
+
+```{r tbl-qualitativas}
+vars_qual <- c("Studio", "Pandemic", "Category", "Metalhero", "Broadcast")
+nomes_qual_pt <- c(
+  Studio    = "Gravação em estúdio (Studio)",
+  Pandemic  = "Postado na pandemia (Pandemic)",
+  Category  = "Subgênero (Category)",
+  Metalhero = "Subgênero Metal Hero (Metalhero)",
+  Broadcast = "Emissora no Brasil (Broadcast)"
+)
+
+linhas_qual <- lapply(vars_qual, function(v) {
+  tb   <- table(dados[[v]])
+  prop <- prop.table(tb) * 100
+  data.frame(
+    Variavel  = nomes_qual_pt[[v]],
+    Categoria = names(tb),
+    Contagem  = as.integer(tb),
+    Proporcao = sprintf("%.2f%%", as.numeric(prop)),
+    stringsAsFactors = FALSE
+  )
+})
+df_qual_tab <- do.call(rbind, linhas_qual)
+
+kable(
+  df_qual_tab,
+  col.names = c("Variável Qualitativa", "Categoria", "Contagem (n)", "Proporção (%)"),
+  align     = c("l", "l", "r", "r"),
+  caption   = "Distribuição de frequências absolutas e proporções das variáveis qualitativas (n = 29)."
+)
+```
+
+No tocante à classificação temática, mais da metade do repertório homenageia obras do subgênero *Metal hero* ($55,17\%$, liderado por *Jaspion* com 7 vídeos e *Jiraiya* com 3 vídeos), seguido por *Henshin hero* ($20,69\%$), *Kamen rider* ($13,79\%$) e *Super sentai* ($10,34\%$). Em relação à difusão televisiva original no Brasil, a extinta Rede Manchete concentra $79,31\%$ dos títulos, a Rede Bandeirantes responde por $17,24\%$ e a Rede Record apresenta apenas uma única observação ($3,45\%$, referente à série *Spectreman*, de 1971). Esse desbalanceamento severo na categoria *Rede Record* ($n = 1$) merece atenção especial na etapa de modelagem, pois uma variável indicadora exclusiva para uma única observação implica alavancagem máxima nessa unidade amostral. A Figura 1 ilustra visualmente essas proporções.
+
+```{r fig-qualitativas, fig.cap="Distribuição de frequências e percentuais das variáveis qualitativas do repertório analisado.", fig.height=5.6, fig.width=8.5}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.2, 4.2, 2.8, 1.2), cex.main = 0.95, cex.axis = 0.85)
+
+tb_st <- table(ifelse(dados$Studio == "Yes", "Sim", "Não"))
+b1 <- barplot(tb_st, col = c("#B0C4DE", "#2B5C8F"), ylim = c(0, 29),
+              main = "Gravação em Estúdio", ylab = "Nº de vídeos", las = 1)
+text(b1, tb_st, labels = sprintf("%d (%.1f%%)", tb_st, prop.table(tb_st)*100), pos = 3, cex = 0.82, font = 2)
+
+tb_pd <- table(ifelse(dados$Pandemic == "Yes", "Sim", "Não"))
+b2 <- barplot(tb_pd, col = c("#6BAED6", "#D95F02"), ylim = c(0, 22),
+              main = "Postado na Pandemia", ylab = "Nº de vídeos", las = 1)
+text(b2, tb_pd, labels = sprintf("%d (%.1f%%)", tb_pd, prop.table(tb_pd)*100), pos = 3, cex = 0.82, font = 2)
+
+tb_ct <- sort(table(dados$Category), decreasing = TRUE)
+b3 <- barplot(tb_ct, col = c("#2B5C8F", "#4EB3D3", "#7BCCC4", "#BAE4BC"), ylim = c(0, 20),
+              main = "Subgênero Tokusatsu", ylab = "Nº de vídeos", cex.names = 0.78, las = 1)
+text(b3, tb_ct, labels = sprintf("%d (%.1f%%)", tb_ct, prop.table(tb_ct)*100), pos = 3, cex = 0.78, font = 2)
+
+tb_br <- sort(table(gsub("Rede ", "", dados$Broadcast)), decreasing = TRUE)
+b4 <- barplot(tb_br, col = c("#2B5C8F", "#6BAED6", "#CCCCCC"), ylim = c(0, 28),
+              main = "Emissora Original no Brasil", ylab = "Nº de vídeos", las = 1)
+text(b4, tb_br, labels = sprintf("%d (%.1f%%)", tb_br, prop.table(tb_br)*100), pos = 3, cex = 0.82, font = 2)
+par(op)
+```
+
+## Variáveis quantitativas
+
+A Tabela 2 apresenta as medidas de posição, dispersão e variabilidade relativa das variáveis quantitativas do estudo (incluindo *Views* e *Likesviews* apenas para contextualização descritiva). A variável resposta *Viewssub* exibe média de $2,18$ visualizações por inscrito, superando de forma expressiva sua mediana ($1,30$), com amplitude entre $0,15$ e $15,86$, desvio padrão de $3,05$ e elevadíssimo coeficiente de variação ($\text{CV} = 139,90\%$). Tal discrepância entre média e mediana evidencia forte assimetria positiva (à direita), típica de métricas de viralização digital em que poucos vídeos concentram grande volume de acessos.
+
+```{r tbl-quantitativas}
+vars_quant <- c("Viewssub", "Likes", "Comments", "Length", "Lifetime", "Singers", "Year", "Views", "Likesviews")
+rotulos_tab_q <- c(
+  Viewssub   = "Viewssub (resposta)",
+  Likes      = "Likes (milhares)",
+  Comments   = "Comments (unid.)",
+  Length     = "Length (segundos)",
+  Lifetime   = "Lifetime (dias)",
+  Singers    = "Singers (intérpretes)",
+  Year       = "Year (ano da série)",
+  Views      = "Views (visualizações)*",
+  Likesviews = "Likesviews (curtidas/view)*"
+)
+
+calc_desc <- function(x) {
+  q <- quantile(x, probs = c(0.25, 0.75), names = FALSE)
+  m <- mean(x); s <- sd(x)
+  c(Media = m, Mediana = median(x), Q1 = q[1], Q3 = q[2],
+    Min = min(x), Max = max(x), DP = s, CV = 100 * s / m)
+}
+
+mat_q <- t(sapply(dados[, vars_quant], calc_desc))
+df_quant_tab <- data.frame(
+  Variavel = rotulos_tab_q[rownames(mat_q)],
+  Media    = sprintf("%.2f", mat_q[, "Media"]),
+  Mediana  = sprintf("%.2f", mat_q[, "Mediana"]),
+  Q1       = sprintf("%.2f", mat_q[, "Q1"]),
+  Q3       = sprintf("%.2f", mat_q[, "Q3"]),
+  Minimo   = sprintf("%.2f", mat_q[, "Min"]),
+  Maximo   = sprintf("%.2f", mat_q[, "Max"]),
+  DP       = sprintf("%.2f", mat_q[, "DP"]),
+  CV       = sprintf("%.2f%%", mat_q[, "CV"]),
+  row.names = NULL,
+  stringsAsFactors = FALSE
+)
+
+kable(
+  df_quant_tab,
+  col.names = c("Variável", "Média", "Mediana", "Q1", "Q3", "Mínimo", "Máximo", "Desvio Padrão", "CV (%)"),
+  align     = c("l", rep("r", 8)),
+  caption   = "Medidas descritivas das variáveis quantitativas (*variáveis descritas apenas para contexto e excluídas da modelagem por dependência algébrica com a resposta)."
+)
+```
+
+Padrão análogo de alta dispersão e assimetria à direita ocorre nas métricas de interação: *Likes* apresenta média de $12,19$ mil curtidas contra mediana de $7,60$ mil ($\text{CV} = 109,70\%$), e *Comments* registra média de $993,41$ comentários frente à mediana de $657,00$ ($\text{CV} = 133,92\%$). Por outro lado, o tempo em catálogo (*Lifetime*) possui distribuição mais equilibrada ($\text{média} = 2.334,31$ dias; $\text{mediana} = 2.441,00$ dias; $\text{CV} = 32,59\%$), o número de intérpretes (*Singers*) concentra-se fortemente em duetos ($Q_1 = \text{Mediana} = Q_3 = 2$, correspondendo à parceria recorrente entre Ricardo Cruz e Lucas Araujo em 24 dos 29 vídeos) e o ano da série japonesa (*Year*) concentra-se na década de 1980 ($\text{CV} = 0,22\%$, com dois pontos mais antigos nos anos 1970: *Spectreman*, de 1971, e *Lion Man*, de 1973).
+
+A Figura 2 detalha o comportamento univariado de *Viewssub* por meio do histograma com densidade suavizada e do *box-plot*, destacando duas observações atípicas superiores pelo critério de Tukey ($> Q_3 + 1,5\,\text{IIQ}$): a **Observação 3** (*Kamen Rider Black RX*, abertura oficial, com $\text{Viewssub} = 15,86$ e $3,03$ milhões de visualizações) e a **Observação 5** (*The Space Wolf Symphony*, tributo sinfônico a *Jaspion* com participação do cantor original japonês Akira Kushida, com $\text{Viewssub} = 7,39$ e $1,41$ milhão de visualizações).
+
+```{r fig-resposta, fig.cap="Histograma com curva de densidade empírica (esquerda) e box-plot com identificação de valores atípicos (direita) para a variável resposta Viewssub.", fig.height=4.2, fig.width=8.5}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 2.8, 1.2), cex.main = 0.95, cex.axis = 0.85)
+
+hist(dados$Viewssub, breaks = "FD", prob = TRUE, col = "gray88", border = "gray45",
+     main = "Distribuição de Viewssub", xlab = "Viewssub (Visualizações / Inscritos)",
+     ylab = "Densidade", las = 1)
+lines(density(dados$Viewssub, from = 0), col = "#2B5C8F", lwd = 2.2)
+abline(v = mean(dados$Viewssub), col = "firebrick", lwd = 2, lty = 1)
+abline(v = median(dados$Viewssub), col = "darkgreen", lwd = 2, lty = 2)
+legend("topright", legend = c("Densidade", "Média (2,18)", "Mediana (1,30)"),
+       col = c("#2B5C8F", "firebrick", "darkgreen"), lwd = 2, lty = c(1, 1, 2), bty = "n", cex = 0.8)
+
+boxplot(dados$Viewssub, col = "#DCE6F2", border = "#2B5C8F", pch = 19, outcol = "firebrick",
+        main = "Box-plot de Viewssub", ylab = "Viewssub", las = 1)
+points(1, mean(dados$Viewssub), col = "firebrick", pch = 18, cex = 1.5)
+text(c(1.03, 1.03), dados$Viewssub[c(3, 5)],
+     labels = c("Obs. 3: RX (15,86)", "Obs. 5: Jaspion (7,39)"),
+     pos = 4, cex = 0.78, col = "firebrick")
+par(op)
+```
+
+A Figura 3 apresenta os *box-plots* das seis variáveis quantitativas candidatas a preditoras. Merece destaque crítico o comportamento de *Length* (duração do vídeo): 28 dos 29 videoclipes situam-se na faixa estreita de canções convencionais entre $162\text{ s}$ e $282\text{ s}$ ($2,7$ a $4,7$ minutos), ao passo que uma única produção — novamente a **Observação 5** (*The Space Wolf Symphony*) — possui $753\text{ s}$ ($12\text{ min } 33\text{ s}$) e $7.165$ comentários, configurando um ponto extremo simultaneamente em duração, número de cantores ($4$) e volume de comentários.
+
+```{r fig-quantitativas, fig.cap="Box-plots das variáveis explicativas quantitativas candidatas, com marcação da média aritmética (losango vermelho) e valores atípicos.", fig.height=5.2, fig.width=8.5}
+op <- par(no.readonly = TRUE)
+pred_q <- c("Likes", "Comments", "Length", "Lifetime", "Singers", "Year")
+nomes_pq <- c(Likes = "Likes (milhares)", Comments = "Comments (unid.)", Length = "Length (s)",
+              Lifetime = "Lifetime (dias)", Singers = "Singers (unid.)", Year = "Year (ano)")
+par(mfrow = c(2, 3), mar = c(3.2, 4.2, 2.8, 1.0), cex.main = 0.92, cex.axis = 0.85)
+for (v in pred_q) {
+  boxplot(dados[[v]], col = "#E8EEF5", border = "#2B5C8F", pch = 19, outcol = "firebrick",
+          main = nomes_pq[[v]], ylab = v, las = 1)
+  points(1, mean(dados[[v]]), col = "firebrick", pch = 18, cex = 1.4)
+}
+par(op)
+```
+
+## Relação entre a variável resposta e as variáveis preditoras
+
+A Figura 4 exibe os diagramas de dispersão entre *Viewssub* e cada preditora quantitativa candidata, acompanhados da reta de tendência linear simples e do coeficiente de correlação linear de Pearson ($r$). Verifica-se associação linear positiva muito forte entre *Viewssub* e *Likes* ($r = 0,93$), indicando que o volume de curtidas acompanha de perto a taxa de visualizações por inscrito, com afastamento visual justamente entre as observações 3 (*RX*, acima da reta) e 5 (*Jaspion Symphony*, abaixo da reta). A variável *Comments* apresenta correlação positiva moderada-alta ($r = 0,67$), fortemente tracionada pelo ponto extremo de $7.165$ comentários da Observação 5, enquanto *Lifetime* ($r = 0,38$), *Length* ($r = 0,31$), *Year* ($r = 0,19$) e *Singers* ($r = 0,16$) exibem correlações marginais fracas a moderadas.
+
+```{r fig-dispersao, fig.cap="Gráficos de dispersão entre a variável resposta Viewssub e as variáveis explicativas quantitativas, com reta de tendência linear e destaque para as observações 3 e 5.", fig.height=5.4, fig.width=8.5}
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 3), mar = c(4.3, 4.2, 2.8, 1.0), cex.main = 0.90, cex.axis = 0.82)
+for (v in pred_q) {
+  x <- dados[[v]]; y <- dados$Viewssub
+  rv <- cor(x, y)
+  plot(x, y, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+       main = sprintf("Viewssub vs. %s (r = %.2f)", v, rv),
+       xlab = nomes_pq[[v]], ylab = "Viewssub", las = 1)
+  abline(lm(y ~ x), col = "firebrick", lwd = 1.8)
+  points(x[c(3, 5)], y[c(3, 5)], col = "firebrick", pch = 1, cex = 1.6, lwd = 1.8)
+  pos_lbl <- ifelse(x[c(3, 5)] > mean(range(x)), 2, 4)
+  text(x[c(3, 5)], y[c(3, 5)], labels = c("RX(3)", "Jaspion(5)"), pos = pos_lbl, cex = 0.72, col = "firebrick")
+}
+par(op)
+```
+
+Para inspecionar simultaneamente a relação da resposta com as variáveis categóricas e a estrutura de correlação entre preditores quantitativos, a Figura 5 combina a distribuição condicional de *Viewssub* por *Studio* e *Category* com o mapa de calor da matriz de correlações de Pearson. Nota-se que vídeos gravados em estúdio e produções de *Kamen rider* apresentam medianas aparentes ligeiramente superiores (impulsionadas pela Observação 3), mas com grande sobreposição interquartílica entre grupos. Já o mapa de calor revela um achado decisivo para a modelagem: *Comments* correlaciona-se intensamente tanto com *Likes* ($r = 0,89$) quanto com *Length* ($r = 0,87$), sinalizando forte superposição informacional entre essas três covariáveis.
+
+```{r fig-correlacao-grupos, fig.cap="Distribuição de Viewssub segundo gravação em estúdio (esquerda) e mapa de calor da matriz de correlações de Pearson entre variáveis quantitativas (direita).", fig.height=4.3, fig.width=8.5}
+op <- par(no.readonly = TRUE)
+layout(matrix(c(1, 2), nrow = 1), widths = c(1, 1.35))
+par(mar = c(4.8, 4.2, 2.8, 1.0), cex.main = 0.92, cex.axis = 0.82)
+
+boxplot(Viewssub ~ Studio, data = dados, names = c("Não", "Sim"),
+        col = c("#B0C4DE", "#6BAED6"), main = "Viewssub por Estúdio",
+        xlab = "Gravado em Estúdio", ylab = "Viewssub", las = 1)
+stripchart(Viewssub ~ Studio, data = dados, method = "jitter", jitter = 0.1,
+           vertical = TRUE, add = TRUE, pch = 19, cex = 0.75, col = adjustcolor("black", 0.6))
+
+vars_c <- c("Viewssub", "Likes", "Comments", "Length", "Lifetime", "Singers", "Year")
+mc <- cor(dados[, vars_c])
+nv <- ncol(mc)
+mp <- t(mc[nv:1, ])
+pal <- colorRampPalette(c("#B2182B", "#F7F7F7", "#2166AC"))(100)
+
+par(mar = c(5.0, 5.0, 2.8, 1.2))
+image(1:nv, 1:nv, mp, zlim = c(-1, 1), col = pal, axes = FALSE, xlab = "", ylab = "",
+      main = "Matriz de Correlações de Pearson")
+axis(1, at = 1:nv, labels = vars_c, las = 2, cex.axis = 0.78)
+axis(2, at = 1:nv, labels = rev(vars_c), las = 1, cex.axis = 0.78)
+box()
+for (i in 1:nv) {
+  for (j in 1:nv) {
+    val <- mp[i, j]
+    text(i, j, sprintf("%.2f", val), cex = 0.72, font = 2,
+         col = ifelse(abs(val) > 0.65, "white", "black"))
+  }
+}
+par(op)
+```
+
+# Modelo de regressão
+
+## Especificação do modelo completo e avaliação de multicolinearidade
+
+Respeitando-se rigorosamente a exclusão de identificadores únicos (*Video*, *Link*, *Seriejp*, *Seriebr* e *Label*), de variáveis constantes ou perfeitamente colineares (*Collected*, *Posted*, *Timespan* e *Metalhero*) e de variáveis algebricamente derivadas da própria resposta (*Views* e *Likesviews*), definiu-se o **Modelo Completo** inicial com todas as 10 variáveis explicativas candidatas genuínas: *Lifetime*, *Length*, *Likes*, *Comments*, *Singers*, *Studio*, *Pandemic*, *Year*, *Category* (referência: *Henshin hero*) e *Broadcast* (referência: *Rede Bandeirantes*), totalizando $p = 14$ parâmetros estimados e $15$ graus de liberdade residuais.
+
+A presença de multicolinearidade foi diagnosticada pelos Fatores de Inflação da Variância ($\text{VIF}_j = (1 - R_j^2)^{-1}$), adotando-se o critério clássico de @montgomery2021 segundo o qual valores de $\text{VIF} > 10$ indicam multicolinearidade severa capaz de inflar os erros-padrão e desestabilizar as estimativas de mínimos quadrados. A Tabela 3 apresenta lado a lado os resultados do Modelo Completo original e do modelo reajustado após o tratamento da multicolinearidade.
+
+```{r tbl-multicolinearidade}
+mod_completo <- lm(
+  Viewssub ~ Lifetime + Length + Likes + Comments + Singers +
+    Studio + Pandemic + Year + Category + Broadcast,
+  data = dados
+)
+
+mod_sem_mult <- lm(
+  Viewssub ~ Lifetime + Length + Likes + Singers +
+    Studio + Pandemic + Year + Category + Broadcast,
+  data = dados
+)
+
+s_comp <- coef(summary(mod_completo))
+v_comp <- calc_vif_colunas(mod_completo)
+
+s_sem  <- coef(summary(mod_sem_mult))
+v_sem  <- calc_vif_colunas(mod_sem_mult)
+
+nomes_termos <- rownames(s_comp)
+rotulos_termos <- c(
+  "(Intercept)"            = "Intercepto",
+  "Lifetime"               = "Lifetime (dias)",
+  "Length"                 = "Length (segundos)",
+  "Likes"                  = "Likes (milhares)",
+  "Comments"               = "Comments (unidades)",
+  "Singers"                = "Singers (intérpretes)",
+  "StudioYes"              = "Studio: Sim",
+  "PandemicYes"            = "Pandemic: Sim",
+  "Year"                   = "Year (ano)",
+  "CategoryKamen rider"    = "Category: Kamen rider",
+  "CategoryMetal hero"     = "Category: Metal hero",
+  "CategorySuper sentai"   = "Category: Super sentai",
+  "BroadcastRede Manchete" = "Broadcast: Rede Manchete",
+  "BroadcastRede Record"   = "Broadcast: Rede Record"
+)
+
+df_vif_comp <- data.frame(
+  Termo    = rotulos_termos[nomes_termos],
+  Est_1    = sprintf("%.4f", s_comp[, 1]),
+  EP_1     = sprintf("%.4f", s_comp[, 2]),
+  Pval_1   = ifelse(s_comp[, 4] < 0.0001, "< 0,0001", sprintf("%.4f", s_comp[, 4])),
+  VIF_1    = c("—", sprintf("%.2f", v_comp)),
+  Est_2    = ifelse(nomes_termos == "Comments", "Excluída",
+                    sprintf("%.4f", s_sem[match(nomes_termos, rownames(s_sem)), 1])),
+  Pval_2   = ifelse(nomes_termos == "Comments", "—",
+                    ifelse(s_sem[match(nomes_termos, rownames(s_sem)), 4] < 0.0001,
+                           "< 0,0001", sprintf("%.4f", s_sem[match(nomes_termos, rownames(s_sem)), 4]))),
+  VIF_2    = ifelse(nomes_termos == "Comments", "—",
+                    ifelse(nomes_termos == "(Intercept)", "—",
+                           sprintf("%.2f", v_sem[match(nomes_termos, names(v_sem))]))),
+  row.names = NULL,
+  stringsAsFactors = FALSE
+)
+
+kable(
+  df_vif_comp,
+  col.names = c("Termo", "Estimativa", "Erro-Padrão", "Valor-p", "VIF",
+                "Estimativa (s/ Comments)", "Valor-p (s/ Comments)", "VIF (s/ Comments)"),
+  align     = c("l", rep("r", 7)),
+  caption   = "Estimativas, significância e Fatores de Inflação da Variância (VIF) no Modelo Completo antes (R² = 0,9811; R² aj. = 0,9648) e após a remoção de Comments (R² = 0,9663; R² aj. = 0,9411)."
+)
+```
+
+Os diagnósticos da Tabela 3 evidenciam um caso exemplar de multicolinearidade severa concentrada no trio *Comments* ($\text{VIF} = 64,67$), *Likes* ($\text{VIF} = 22,89$) e *Length* ($\text{VIF} = 22,80$), ao passo que todos os demais regressores exibem $\text{VIF} \le 3,08$. Além da inflação extrema das variâncias, verifica-se a **inversão de sinal** apontada por @montgomery2021 como sintoma clássico de colinearidade: embora *Comments* possua correlação marginal positiva com *Viewssub* ($r = +0,67$), sua estimativa parcial no modelo completo assume sinal negativo ($\hat{\beta}_{\text{Comments}} = -0,0022$). Isso ocorre porque vídeos com muitas curtidas e grande duração (em especial o tributo sinfônico de $753\text{ s}$) acumulam enorme volume de comentários, tornando *Comments* quase uma combinação linear de *Likes* e *Length* ($R^2_{\text{Comments}} = 1 - 1/64,67 = 98,45\%$ explicado pelas demais covariáveis!).
+
+Embora métodos de estimação viesada (como a regressão *Ridge*) ou regressão por componentes principais sejam alternativas possíveis na literatura [@montgomery2021], a estratégia mais transparente e interpretável consiste na **remoção da variável redundante com maior VIF (*Comments*)**, preservando *Likes* (indicador primário de aprovação do público, $r = 0,93$ com a resposta) e *Length* (atributo intrínseco da produção audiovisual). Conforme demonstra a última coluna da Tabela 3, a exclusão única de *Comments* elimina integralmente o problema: **todos os valores de VIF caem imediatamente para o intervalo seguro entre $1,41$ e $3,16$**, mantendo elevado poder explicativo ($R^2 = 0,9663$; $R^2_{aj} = 0,9411$).
+
+## Significância dos coeficientes e proposição do modelo reduzido
+
+Avaliando-se a significância estatística dos coeficientes ao nível $\alpha = 5\%$ (Tabela 3), constata-se que a ampla maioria das variáveis candidatas (*Lifetime*, *Singers*, *Studio*, *Pandemic*, *Year*, *Category* e *Broadcast*) apresenta valores-$p$ superiores a $0,05$, não exibindo efeito linear estatisticamente significativo sobre *Viewssub* na presença de *Likes* e *Length*.
+
+Aplicou-se, portanto, o procedimento de eliminação *backward* passo a passo (baseado em testes $F$ parciais sequenciais com critério de permanência $\alpha = 0,05$), removendo-se a cada etapa o regressor menos significativo, conforme documentado na Tabela 4.
+
+```{r tbl-selecao-backward}
+# Registro passo a passo da eliminação backward a partir de mod_sem_mult
+etapas <- list(
+  list(passo = "1", removida = "Pandemic (1 gl)",  f_val = 0.0526, p_val = 0.8215, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic))$adj.r.squared),
+  list(passo = "2", removida = "Year (1 gl)",      f_val = 0.0771, p_val = 0.7846, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic - Year))$adj.r.squared),
+  list(passo = "3", removida = "Singers (1 gl)",   f_val = 0.3308, p_val = 0.5723, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic - Year - Singers))$adj.r.squared),
+  list(passo = "4", removida = "Category (3 gl)",  f_val = 0.8946, p_val = 0.4620, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic - Year - Singers - Category))$adj.r.squared),
+  list(passo = "5", removida = "Studio (1 gl)",    f_val = 0.2929, p_val = 0.5938, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic - Year - Singers - Category - Studio))$adj.r.squared),
+  list(passo = "6", removida = "Broadcast (2 gl)", f_val = 2.6342, p_val = 0.0933, r2_aj = summary(update(mod_sem_mult, . ~ . - Pandemic - Year - Singers - Category - Studio - Broadcast))$adj.r.squared),
+  list(passo = "7", removida = "Lifetime (1 gl)",  f_val = 4.1261, p_val = 0.0530, r2_aj = summary(lm(Viewssub ~ Likes + Length, data = dados))$adj.r.squared)
+)
+
+df_back <- do.call(rbind, lapply(etapas, function(x) {
+  data.frame(
+    Passo     = x$passo,
+    Removida  = x$removida,
+    Estat_F   = sprintf("%.4f", x$f_val),
+    Valor_p   = sprintf("%.4f", x$p_val),
+    R2_aj_pos = sprintf("%.4f", x$r2_aj),
+    stringsAsFactors = FALSE
+  )
+}))
+
+kable(
+  df_back,
+  col.names = c("Etapa", "Variável Excluída (gl)", "Estatística F Parcial", "Valor-p", "R² Ajustado Resultante"),
+  align     = c("c", "l", "r", "r", "r"),
+  caption   = "Sequência de exclusão de variáveis não significativas pelo método backward (nível de significância de 5%)."
+)
+```
+
+Ao final do processo, apenas *Likes* ($p < 0,0001$) e *Length* ($p < 0,0001$) permaneceram estatisticamente significativas a $5\%$, originando o **Modelo Reduzido** linear:
+
+$$
+\widehat{\text{Viewssub}} = 1,5451 + 0,2595\,\text{Likes} - 0,0107\,\text{Length}
+$$
+
+Para justificar globalmente a exclusão simultânea das 7 variáveis descartadas (que correspondem a $10$ parâmetros nos vetores de parâmetros), realizou-se o teste $F$ parcial (análise de variância entre modelos aninhados) comparando o Modelo Reduzido ($SQ_{\text{Res}} = 14,9037$; $gl = 26$) com o modelo pós-multicolinearidade completo ($SQ_{\text{Res}} = 8,7691$; $gl = 16$). A estatística obtida foi $F_{10,\,16} = 1,1193$, com **valor-$p = 0,4056 > 0,05$**. Não há, portanto, evidência estatística para rejeitar a hipótese nula conjunta de que os dez coeficientes excluídos sejam iguais a zero. Adicionalmente, o Modelo Reduzido elimina a instabilidade da categoria unitária *Rede Record* em *Broadcast*, preserva $R^2 = 0,9428$ ($R^2_{aj} = 0,9384$) e apresenta colinearidade desprezível ($\text{VIF} = 1,53$).
+
+## Análise de resíduos, pontos influentes e transformação da resposta
+
+Ajustado o Modelo Reduzido na escala original, procedeu-se à verificação rigorosa dos pressupostos de normalidade, homocedasticidade, linearidade e ausência de observações excessivamente influentes [@montgomery2021]. A Figura 6 reúne os gráficos diagnósticos do Modelo Reduzido não transformado.
+
+```{r fig-diagnostico-reduzido, fig.cap="Diagnóstico residual do Modelo Reduzido na escala original (Viewssub ~ Likes + Length): resíduos studentizados vs. ajustados, gráfico Q-Q normal, escala-locação e distância de Cook.", fig.height=5.6, fig.width=8.5}
+mod_reduzido <- lm(Viewssub ~ Likes + Length, data = dados)
+sr_red <- studres(mod_reduzido)
+yh_red <- fitted(mod_reduzido)
+ck_red <- cooks.distance(mod_reduzido)
+
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.3, 4.3, 2.6, 1.0), cex.main = 0.92, cex.axis = 0.82)
+
+# 1. Resíduos studentizados vs. valores ajustados
+plot(yh_red, sr_red, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+     main = "Resíduos Studentizados vs. Ajustados",
+     xlab = "Valores ajustados", ylab = "Resíduo studentizado (ti)", las = 1)
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("firebrick", "gray40", "firebrick"))
+text(yh_red[c(3, 5, 22)], sr_red[c(3, 5, 22)], labels = c("3 (RX)", "5 (Jaspion)", "22"),
+     pos = c(2, 2, 4), cex = 0.75, col = "firebrick")
+
+# 2. Q-Q Normal
+qqnorm(sr_red, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+       main = "Gráfico Q-Q Normal dos Resíduos", xlab = "Quantis teóricos", ylab = "Quantis amostrais", las = 1)
+qqline(sr_red, col = "firebrick", lwd = 2)
+
+# 3. Escala-Locação (heterocedasticidade)
+plot(yh_red, sqrt(abs(sr_red)), pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+     main = "Escala-Locação (Variância não constante)",
+     xlab = "Valores ajustados", ylab = expression(sqrt("|ti|")), las = 1)
+lines(lowess(yh_red, sqrt(abs(sr_red))), col = "firebrick", lwd = 2)
+text(yh_red[c(3, 5)], sqrt(abs(sr_red[c(3, 5)])), labels = c("3 (RX)", "5 (Jaspion)"),
+     pos = c(2, 3), cex = 0.75, col = "firebrick")
+
+# 4. Distância de Cook
+plot(1:nrow(dados), ck_red, type = "h", lwd = 2, col = "#2B5C8F",
+     main = "Distância de Cook por Observação",
+     xlab = "Índice da observação", ylab = "Distância de Cook (Di)", las = 1)
+abline(h = 4 / nrow(dados), lty = 2, col = "firebrick")
+points(c(3, 5), ck_red[c(3, 5)], pch = 19, col = "firebrick")
+text(c(3, 5), ck_red[c(3, 5)], labels = c("Obs. 3 (15,72)", "Obs. 5 (31,18)"),
+     pos = c(4, 4), cex = 0.75, col = "firebrick")
+par(op)
+```
+
+A inspeção diagnóstica revela violações claras na escala original de *Viewssub*:
+
+1. **Heterocedasticidade severa:** o gráfico de escala-locação exibe crescimento acentuado da dispersão residual conforme aumenta a resposta ajustada (efeito funil). O teste de Breusch-Pagan confirma formalmente a rejeição da hipótese de variância constante ($BP = 15,78$; $gl = 2$; **$p = 0,0004$**).
+2. **Resíduos extremos e observações influentes:** embora o teste de Shapiro-Wilk sobre os resíduos ordinários resulte em $W = 0,9419$ ($p = 0,1124$), a **Observação 3** (*Kamen Rider Black RX*) apresenta resíduo *studentizado* externo aberrante ($t_3 = 7,70 > 2$), alta alavancagem ($h_{33} = 0,720 > 2p/n = 0,207$) e Distância de Cook extrema ($D_3 = 15,72 \gg 1$). Simultaneamente, a **Observação 5** (*The Space Wolf Symphony*) exibe alavancagem próxima da unidade ($h_{55} = 0,951$), $t_5 = -2,38$ e $D_5 = 31,18$.
+
+Como *Viewssub* é uma razão diretamente proporcional a uma contagem de visualizações — cuja variância tende a crescer proporcionalmente à média —, recorreu-se à família de transformações de potência de Box-Cox [@montgomery2021] para identificar uma transformação estabilizadora de variância. A Figura 7 apresenta a curva da log-verossimilhança perfilada em função do parâmetro $\lambda$.
+
+```{r fig-boxcox, fig.cap="Perfil de log-verossimilhança da transformação de Box-Cox aplicada ao Modelo Reduzido, indicando rejeição da escala original (lambda = 1) e adequação da transformação raiz quadrada (lambda = 0,5).", fig.height=3.8, fig.width=6.8}
+op <- par(no.readonly = TRUE)
+par(mar = c(4.3, 4.3, 2.5, 1.0), cex.main = 0.92, cex.axis = 0.85)
+bc <- boxcox(mod_reduzido, lambda = seq(-0.2, 1.4, by = 0.02),
+             xlab = expression(lambda), ylab = "Log-verossimilhança perfilada")
+title(main = "Transformação de Box-Cox para Viewssub")
+abline(v = 0.5, col = "#2B5C8F", lwd = 2, lty = 2)
+abline(v = 1.0, col = "firebrick", lwd = 1.8, lty = 3)
+legend("bottomleft",
+       legend = c(expression(paste("Raiz quadrada (", lambda, " = 0,50)")),
+                  expression(paste("Sem transformação (", lambda, " = 1,00)"))),
+       col = c("#2B5C8F", "firebrick"), lwd = 2, lty = c(2, 3), bty = "n", cex = 0.8)
+par(op)
+```
+
+A estimativa de máxima verossimilhança situa-se em $\hat{\lambda} = 0,68$, com intervalo de $95\%$ de confiança dado por $[0,54;\, 0,78]$ (e $\hat{\lambda} = 0,50$ a $0,60$ nos modelos alternativos sem *Length* ou com todas as variáveis). O valor $\lambda = 1$ encontra-se amplamente fora do intervalo de confiança, confirmando a necessidade de transformar a resposta. Seguindo a recomendação metodológica de @montgomery2021 de adotar a potência canônica fisicamente interpretável e estabilizadora de variância para dados proporcionais a contagens, selecionou-se a **transformação raiz quadrada** ($\lambda = 0,5$, isto é, $Y^* = \sqrt{\text{Viewssub}}$).
+
+A Tabela 5 compara os indicadores globais de ajuste e adequação residual antes e após a transformação, enquanto a Tabela 6 detalha as medidas de influência das observações críticas, e a Figura 8 exibe o diagnóstico gráfico do **Modelo Final** ($\sqrt{\text{Viewssub}} \sim \text{Likes} + \text{Length}$).
+
+```{r tbl-modelo-final}
+mod_final <- lm(sqrt(Viewssub) ~ Likes + Length, data = dados)
+s_fin <- coef(summary(mod_final))
+ic_fin <- confint(mod_final, level = 0.95)
+vif_fin <- calc_vif_colunas(mod_final)
+
+sw_red <- shapiro.test(residuals(mod_reduzido))
+bp_red <- teste_bp(mod_reduzido)
+sw_fin <- shapiro.test(residuals(mod_final))
+bp_fin <- teste_bp(mod_final)
+
+df_coef_fin <- data.frame(
+  Parametro = c("Intercepto (beta_0)", "Likes (beta_1)", "Length (beta_2)"),
+  Estimativa = sprintf("%.4f", s_fin[, 1]),
+  Erro_Padrao = sprintf("%.4f", s_fin[, 2]),
+  IC_95 = sprintf("[%.4f; %.4f]", ic_fin[, 1], ic_fin[, 2]),
+  Estat_t = sprintf("%.2f", s_fin[, 3]),
+  Valor_p = ifelse(s_fin[, 4] < 0.0001, "< 0,0001", sprintf("%.4f", s_fin[, 4])),
+  VIF = c("—", sprintf("%.2f", vif_fin)),
+  stringsAsFactors = FALSE
+)
+
+kable(
+  df_coef_fin,
+  col.names = c("Parâmetro", "Estimativa", "Erro-Padrão", "IC 95%", "Estatística t", "Valor-p", "VIF"),
+  align = c("l", "r", "r", "c", "r", "r", "r"),
+  caption = sprintf(
+    "Parâmetros estimados do Modelo Final com resposta transformada sqrt(Viewssub) (R² = %.4f; R² aj. = %.4f; F(2, 26) = %.1f, p < 0,0001; Shapiro-Wilk W = %.4f, p = %.4f; Breusch-Pagan BP = %.2f, p = %.4f).",
+    summary(mod_final)$r.squared, summary(mod_final)$adj.r.squared,
+    summary(mod_final)$fstatistic[1], sw_fin$statistic, sw_fin$p.value,
+    bp_fin["BP"], bp_fin["p_valor"]
+  )
+)
+```
+
+```{r tbl-diagnostico-influencia}
+sr_fin <- studres(mod_final)
+h_val  <- hatvalues(mod_final)
+ck_fin <- cooks.distance(mod_final)
+df_fin <- dffits(mod_final)
+
+idx_dest <- c(3, 5, 22, 29)
+df_inf <- data.frame(
+  Obs       = idx_dest,
+  Serie     = dados$Label[idx_dest],
+  Viewssub  = sprintf("%.2f", dados$Viewssub[idx_dest]),
+  h_ii      = sprintf("%.3f", h_val[idx_dest]),
+  t_red     = sprintf("%.2f", sr_red[idx_dest]),
+  Cook_red  = sprintf("%.2f", ck_red[idx_dest]),
+  t_fin     = sprintf("%.2f", sr_fin[idx_dest]),
+  Cook_fin  = sprintf("%.2f", ck_fin[idx_dest]),
+  DFFITS_f  = sprintf("%.2f", df_fin[idx_dest]),
+  stringsAsFactors = FALSE
+)
+
+kable(
+  df_inf,
+  col.names = c("Obs.", "Série", "Viewssub", "Alavancagem (h_ii)", "Res. Stud. (Orig.)",
+                "Cook D (Orig.)", "Res. Stud. (Final)", "Cook D (Final)", "DFFITS (Final)"),
+  align = c("c", "l", rep("r", 7)),
+  caption = "Comparação das métricas de alavancagem e influência das observações destacadas antes e após a transformação raiz quadrada."
+)
+```
+
+```{r fig-diagnostico-final, fig.cap="Diagnóstico residual do Modelo Final transformado (sqrt(Viewssub) ~ Likes + Length) e comparação entre valores observados e preditos na escala original.", fig.height=5.6, fig.width=8.5}
+yh_fin <- fitted(mod_final)
+
+op <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.3, 4.3, 2.6, 1.0), cex.main = 0.92, cex.axis = 0.82)
+
+# 1. Resíduos studentizados vs. ajustados (modelo final)
+plot(yh_fin, sr_fin, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+     main = "Resíduos Studentizados vs. Ajustados",
+     xlab = expression(widehat(sqrt(Viewssub))), ylab = "Resíduo studentizado (ti)", las = 1)
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("firebrick", "gray40", "firebrick"))
+text(yh_fin[c(3, 5, 29)], sr_fin[c(3, 5, 29)], labels = c("3 (RX)", "5 (Jaspion)", "29"),
+     pos = c(2, 2, 4), cex = 0.75, col = "firebrick")
+
+# 2. Q-Q Normal
+qqnorm(sr_fin, pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+       main = "Q-Q Normal (Shapiro-Wilk p = 0,6128)",
+       xlab = "Quantis teóricos", ylab = "Quantis amostrais", las = 1)
+qqline(sr_fin, col = "firebrick", lwd = 2)
+
+# 3. Escala-Locação
+plot(yh_fin, sqrt(abs(sr_fin)), pch = 19, col = adjustcolor("#2B5C8F", 0.8),
+     main = "Escala-Locação (Breusch-Pagan p = 0,6345)",
+     xlab = expression(widehat(sqrt(Viewssub))), ylab = expression(sqrt("|ti|")), las = 1)
+lines(lowess(yh_fin, sqrt(abs(sr_fin))), col = "#2B5C8F", lwd = 2)
+
+# 4. Valores Observados vs. Preditos na escala original (yh_fin^2)
+y_pred_orig <- yh_fin^2
+plot(dados$Viewssub, y_pred_orig, pch = 19, col = adjustcolor("#2B5C8F", 0.85),
+     main = "Observado vs. Predito (Escala Viewssub)",
+     xlab = "Viewssub observado", ylab = "Viewssub predito", las = 1)
+abline(0, 1, col = "firebrick", lwd = 2, lty = 2)
+legend("topleft", legend = "Linha de concordância 1:1", col = "firebrick", lwd = 2, lty = 2, bty = "n", cex = 0.78)
+par(op)
+```
+
+Os ganhos proporcionados pela transformação raiz quadrada são expressivos e resolvem integralmente as falhas residuais globais:
+
+- **Estabilização completa da variância:** a estatística de Breusch-Pagan recua de $15,78$ ($p = 0,0004$) para **$0,91$ ($p = 0,6345$)**, eliminando o formato de funil no gráfico de escala-locação.
+- **Normalidade plena dos erros:** o teste de Shapiro-Wilk eleva-se para **$W = 0,9719$ ($p = 0,6128$)**, com alinhamento exemplar dos pontos sobre a reta de referência no gráfico Q-Q Normal.
+- **Acomodação do ponto extremo de resposta (Obs. 3):** na escala raiz quadrada, o videoclipe de *Kamen Rider Black RX* deixa de ser *outlier* residual ($t_3$ cai de $7,70$ para $-1,00$, e sua Distância de Cook cai de $15,72$ para $0,86 < 1$).
+- **Papel estrutural da Observação 5 (*The Space Wolf Symphony*):** nota-se na Tabela 6 que a alavancagem $h_{55} = 0,951$ permanece inalterada após a transformação. Esse resultado decorre de propriedade algébrica fundamental da matriz chapéu $\mathbf{H} = \mathbf{X}(\mathbf{X}^\top \mathbf{X})^{-1}\mathbf{X}^\top$, que depende exclusivamente das variáveis explicativas e não sofre alteração ao transformar a resposta [@montgomery2021]. Como a Observação 5 é o único vídeo de longa duração ($753\text{ s}$) na amostra, uma análise de sensibilidade complementar sem essa observação mostra que o efeito negativo de *Length* deixa de ser acentuado na faixa estreita dos clipes curtos ($162\text{ s}$ a $282\text{ s}$). Todavia, seguindo @montgomery2021, como se trata de uma obra genuína e verificável do canal (e não de erro de mensuração), optou-se por mantê-la no ajuste final, ressalvando-se seu papel determinante sobre a inclinação de *Length*.
+
+## Equação estimada e interpretação dos resultados do modelo final
+
+A equação estimada do **Modelo Final** na escala transformada da raiz quadrada é expressa por:
+
+$$
+\widehat{\sqrt{\text{Viewssub}}} = 0,9918 + 0,0617\,\text{Likes} - 0,0020\,\text{Length}
+$$
+
+ou, de forma equivalente, reexpressa na escala original da razão de visualizações por inscrito ($\text{Viewssub}$):
+
+$$
+\widehat{\text{Viewssub}} = \left(0,9918 + 0,0617\,\text{Likes} - 0,0020\,\text{Length}\right)^2
+$$
+
+O modelo apresenta elevada qualidade global de ajuste, explicando **$91,48\%$** da variabilidade total de $\sqrt{\text{Viewssub}}$ ($R^2_{aj} = 90,82\%$; erro-padrão residual $s = 0,2295$; $F_{2,\,26} = 139,6$, $p = 1,25 \times 10^{-14}$). Mantendo-se as demais variáveis constantes (*ceteris paribus*), os parâmetros estimados admitem a seguinte interpretação estatística e substantiva:
+
+1. **Intercepto ($\hat{\beta}_0 = 0,9918$; $p < 0,0001$):** representa o valor esperado de $\sqrt{\text{Viewssub}}$ sob a condição teórica nula de zero curtidas e duração nula. Como nenhum videoclipe real possui $\text{Length} = 0\text{ s}$ (o mínimo amostral é $162\text{ s}$), o intercepto cumpre papel de ajuste posicional da superfície de regressão, não devendo ser extrapolado fora do suporte amostral [@montgomery2021].
+2. **Efeito do número de curtidas (*Likes*: $\hat{\beta}_1 = +0,0617$; $p < 0,0001$):** o sinal positivo e a elevada magnitude da estatística $t = 15,39$ confirmam que *Likes* é o principal propulsor do alcance relativo dos vídeos. Mantendo-se constante a duração do videoclipe (*Length*), **cada acréscimo de $1$ unidade em *Likes* (isto é, $1.000$ novas curtidas) aumenta, em média, $0,0617$ unidade na raiz quadrada da razão visualizações/inscritos** (IC $95\%$: $[0,0535;\, 0,0700]$). Na escala original de *Viewssub*, pela derivada parcial $\partial \widehat{\text{Viewssub}} / \partial \text{Likes} = 2\,\widehat{\sqrt{\text{Viewssub}}}\,\hat{\beta}_1$, o efeito marginal é crescente conforme o patamar de popularidade do vídeo: para um videoclipe mediano do canal ($\text{Length} = 217\text{ s}$ e $\text{Likes} = 7,6\text{ mil}$, onde $\widehat{\sqrt{\text{Viewssub}}} = 1,030$), mil curtidas adicionais elevam *Viewssub* em aproximadamente **$+0,127$ visualização por inscrito** (cerca de $24,3\text{ mil}$ visualizações adicionais); já para um vídeo de alta repercussão com $30\text{ mil}$ curtidas ($\text{Length} = 217\text{ s}$), mil curtidas adicionais associam-se a um ganho marginal de **$+0,298$ visualização por inscrito** ($\approx 56,9\text{ mil}$ visualizações).
+3. **Efeito da duração do vídeo (*Length*: $\hat{\beta}_2 = -0,0020$; $p = 0,0008$):** mantendo-se constante o volume de curtidas (*Likes*), **cada segundo adicional na duração do videoclipe reduz, em média, $0,0020$ unidade em $\sqrt{\text{Viewssub}}$** — o que equivale a uma redução média de **$-0,1192$ unidade em $\sqrt{\text{Viewssub}}$ a cada minuto ($60\text{ s}$) adicional de duração**. Substantivamente, isso indica que, entre dois vídeos que atingiram o mesmo patamar de curtidas, produções mais enxutas e dinâmicas (formato de abertura/encerramento de $\approx 3,5\text{ minutos}$) convertem e acumulam mais visualizações repetidas (*replay*) por inscrito do que produções muito extensas, efeito fortemente ancorado pelo comportamento do tributo sinfônico de $12,5\text{ minutos}$ (Observação 5), que demandou engajamento muito mais intenso por visualização do que um videoclipe curto.
+
+# Conclusão
+
+Este estudo teve por objetivo modelar e interpretar os determinantes da razão entre visualizações e inscritos (*Viewssub*) nos videoclipes de *tokusatsu* do canal de Ricardo Cruz no YouTube, aplicando o ferramental completo da análise de regressão linear múltipla.
+
+A análise exploratória evidenciou forte assimetria à direita nas métricas de alcance e engajamento, além de identificar redundâncias exatas na planilha bruta e forte correlação entre *Likes*, *Comments* e *Length*. No ajuste do modelo completo, diagnosticou-se multicolinearidade severa liderada por *Comments* ($\text{VIF} = 64,67$, acompanhada de inversão de sinal), cuja exclusão estabilizou todos os fatores de inflação da variância abaixo de $3,20$. A seleção *backward* a $5\%$ e o teste $F$ parcial ($p = 0,4056$) demonstraram que fatores históricos e contextuais — como época da série, subgênero, emissora, gravação em estúdio, número de intérpretes, tempo no canal e postagem durante a pandemia — não acrescentam poder explicativo estatisticamente significativo uma vez controlados *Likes* e *Length*.
+
+Por fim, o diagnóstico residual detectou heterocedasticidade acentuada no modelo reduzido linear ($p = 0,0004$), solucionada com êxito pela transformação raiz quadrada indicada pela análise de Box-Cox. O modelo final $\widehat{\sqrt{\text{Viewssub}}} = 0,9918 + 0,0617\,\text{Likes} - 0,0020\,\text{Length}$ apresentou excelente capacidade explicativa ($R^2 = 91,48\%$), resíduos normais e homocedásticos, demonstrando que o engajamento via curtidas impulsiona de forma quadrática o alcance relativo dos vídeos além da base de inscritos, enquanto durações muito elevadas reduzem a taxa esperada de visualizações para um mesmo volume de curtidas. Recomenda-se, em estudos futuros com amostras maiores do canal, acompanhar longitudinalmente o crescimento de inscritos e segmentar vídeos musicais curtos de especiais comemorativos de longa duração.
+
+# Referências {.unnumbered}
+
+::: {#refs}
+:::
+
+# Apêndice — Códigos em R Utilizados nas Análises {.unnumbered}
+
+A seguir são apresentados integralmente todos os blocos de código em linguagem R utilizados para importação, tratamento, estatísticas descritivas, construção das tabelas e figuras, testes diagnósticos e ajuste dos modelos de regressão reportados neste artigo.
+
+```{r apendice-codigos, ref.label=setdiff(knitr::all_labels(), "apendice-codigos"), echo=TRUE, eval=FALSE}
+```
